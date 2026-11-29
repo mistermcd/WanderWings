@@ -31,18 +31,19 @@ namespace WanderWings
         public float MaxTourRangeKm = DefaultMaxTourRangeKm;
         public bool DebugLogging = DefaultDebugLogging;
 
-        private static WanderWingsSettings _instance;
+        private static WanderWingsSettings _applied;
         private static string SettingsFilePath => Path.Combine(DataLocation.localApplicationData, "WanderWingsSettings.xml");
 
-        public static WanderWingsSettings Instance
+        // Active runtime settings respected by simulation & logging (updated on level load or when Save is clicked)
+        public static WanderWingsSettings Applied
         {
             get
             {
-                if (_instance == null)
+                if (_applied == null)
                 {
                     Load();
                 }
-                return _instance;
+                return _applied;
             }
         }
 
@@ -55,6 +56,28 @@ namespace WanderWings
             DebugLogging = DefaultDebugLogging;
         }
 
+        public WanderWingsSettings Clone()
+        {
+            return new WanderWingsSettings
+            {
+                EnableMod = this.EnableMod,
+                NamedDistrictsOnly = this.NamedDistrictsOnly,
+                AirplaneToursDistrictsOnly = this.AirplaneToursDistrictsOnly,
+                MaxTourRangeKm = Mathf.Clamp(this.MaxTourRangeKm, 1.0f, 7.0f),
+                DebugLogging = this.DebugLogging
+            };
+        }
+
+        public void CopyFrom(WanderWingsSettings source)
+        {
+            if (source == null) return;
+            EnableMod = source.EnableMod;
+            NamedDistrictsOnly = source.NamedDistrictsOnly;
+            AirplaneToursDistrictsOnly = source.AirplaneToursDistrictsOnly;
+            MaxTourRangeKm = Mathf.Clamp(source.MaxTourRangeKm, 1.0f, 7.0f);
+            DebugLogging = source.DebugLogging;
+        }
+
         public static void Load()
         {
             try
@@ -64,39 +87,54 @@ namespace WanderWings
                     XmlSerializer serializer = new XmlSerializer(typeof(WanderWingsSettings));
                     using (StreamReader reader = new StreamReader(SettingsFilePath))
                     {
-                        _instance = (WanderWingsSettings)serializer.Deserialize(reader);
+                        _applied = (WanderWingsSettings)serializer.Deserialize(reader);
                     }
-                    if (_instance != null)
+                    if (_applied != null)
                     {
-                        _instance.MaxTourRangeKm = Mathf.Clamp(_instance.MaxTourRangeKm, 1.0f, 7.0f);
+                        _applied.MaxTourRangeKm = Mathf.Clamp(_applied.MaxTourRangeKm, 1.0f, 7.0f);
                         return;
                     }
                 }
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"[Wander Wings] Failed to load settings, using defaults: {ex.Message}");
+                if (!ReferenceEquals(_applied, null) && _applied.DebugLogging)
+                {
+                    Debug.LogWarning($"[WanderWings] Failed to load settings, using defaults: {ex.Message}");
+                }
             }
 
-            _instance = new WanderWingsSettings();
+            _applied = new WanderWingsSettings();
         }
 
-        public static void Save()
+        public static void ApplyAndSave(WanderWingsSettings draft)
         {
             try
             {
-                if (_instance == null) _instance = new WanderWingsSettings();
-                _instance.MaxTourRangeKm = Mathf.Clamp(_instance.MaxTourRangeKm, 1.0f, 7.0f);
+                if (_applied == null) _applied = new WanderWingsSettings();
+                if (draft != null)
+                {
+                    _applied.CopyFrom(draft);
+                }
+                _applied.MaxTourRangeKm = Mathf.Clamp(_applied.MaxTourRangeKm, 1.0f, 7.0f);
+
                 XmlSerializer serializer = new XmlSerializer(typeof(WanderWingsSettings));
                 using (StreamWriter writer = new StreamWriter(SettingsFilePath))
                 {
-                    serializer.Serialize(writer, _instance);
+                    serializer.Serialize(writer, _applied);
                 }
-                Debug.Log($"[Wander Wings] Settings saved to {SettingsFilePath}");
+
+                if (_applied.DebugLogging)
+                {
+                    Debug.Log($"[WanderWings] Settings saved to {SettingsFilePath}");
+                }
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"[Wander Wings] Failed to save settings: {ex.Message}");
+                if (!ReferenceEquals(_applied, null) && _applied.DebugLogging)
+                {
+                    Debug.LogWarning($"[WanderWings] Failed to save settings: {ex.Message}");
+                }
             }
         }
     }
@@ -110,21 +148,21 @@ namespace WanderWings
         {
             try
             {
-                WanderWingsSettings cfg = WanderWingsSettings.Instance;
+                WanderWingsSettings draft = WanderWingsSettings.Applied.Clone();
                 UIHelperBase group = helper.AddGroup("Wander Wings Options");
 
-                // Option (0): Enable Mod
+                // Option (0): Enable Mod (applied when level loads or Save is clicked)
                 UICheckBox enableCheckbox = (UICheckBox)group.AddCheckbox(
                     "Enable Wander Wings",
-                    cfg.EnableMod,
+                    draft.EnableMod,
                     isChecked =>
                     {
-                        cfg.EnableMod = isChecked;
+                        draft.EnableMod = isChecked;
                     }
                 );
                 if (!ReferenceEquals(enableCheckbox, null))
                 {
-                    enableCheckbox.tooltip = "Turn Wander Wings on or off. When disabled, aircraft use standard destinations.";
+                    enableCheckbox.tooltip = "Turn Wander Wings on or off. Takes effect when a city loads or when Save is clicked.";
                 }
 
                 group.AddSpace(10);
@@ -132,10 +170,10 @@ namespace WanderWings
                 // Option (A): Named Districts / Parks Only (Balloons & Planes)
                 UICheckBox namedDistrictCheckbox = (UICheckBox)group.AddCheckbox(
                     "Enable tours in named districts / parks only (Balloons & Planes)",
-                    cfg.NamedDistrictsOnly,
+                    draft.NamedDistrictsOnly,
                     isChecked =>
                     {
-                        cfg.NamedDistrictsOnly = isChecked;
+                        draft.NamedDistrictsOnly = isChecked;
                     }
                 );
                 if (!ReferenceEquals(namedDistrictCheckbox, null))
@@ -148,10 +186,10 @@ namespace WanderWings
                 // Option (B): Airplane Tours Policy Districts Only (Planes only)
                 UICheckBox airplaneToursCheckbox = (UICheckBox)group.AddCheckbox(
                     "Enable tours only in districts with 'Airplane Tours' policy (Planes only)",
-                    cfg.AirplaneToursDistrictsOnly,
+                    draft.AirplaneToursDistrictsOnly,
                     isChecked =>
                     {
-                        cfg.AirplaneToursDistrictsOnly = isChecked;
+                        draft.AirplaneToursDistrictsOnly = isChecked;
                     }
                 );
                 if (!ReferenceEquals(airplaneToursCheckbox, null))
@@ -164,29 +202,29 @@ namespace WanderWings
                 // Debug Logging Toggle (Default OFF) placed right beneath the other checkboxes
                 UICheckBox debugCheckbox = (UICheckBox)group.AddCheckbox(
                     "Enable Debug Logging",
-                    cfg.DebugLogging,
+                    draft.DebugLogging,
                     isChecked =>
                     {
-                        cfg.DebugLogging = isChecked;
+                        draft.DebugLogging = isChecked;
                     }
                 );
                 if (!ReferenceEquals(debugCheckbox, null))
                 {
-                    debugCheckbox.tooltip = "Logs assigned flight destinations, districts/parks, and selection reasons to the game log when enabled.";
+                    debugCheckbox.tooltip = "Logs assigned flight destinations, districts/parks, and selection reasons when enabled and saved.";
                 }
 
                 group.AddSpace(14);
 
                 // Option (C): Tour Distance Range Slider (1.0 km to 7.0 km, step 0.5 km)
                 UISlider rangeSlider = (UISlider)group.AddSlider(
-                    string.Format("Max Tour Distance from Home Building: {0:0.0} km", cfg.MaxTourRangeKm),
+                    string.Format("Max Tour Distance from Home Building: {0:0.0} km", draft.MaxTourRangeKm),
                     1.0f,
                     7.0f,
                     0.5f,
-                    cfg.MaxTourRangeKm,
+                    draft.MaxTourRangeKm,
                     val =>
                     {
-                        cfg.MaxTourRangeKm = Mathf.Round(val * 2f) / 2f;
+                        draft.MaxTourRangeKm = Mathf.Round(val * 2f) / 2f;
                     }
                 );
 
@@ -208,44 +246,50 @@ namespace WanderWings
 
                 group.AddSpace(18);
 
-                // Reset Defaults Button (updates in-memory values & UI; saved when Save is clicked)
+                // Reset Defaults Button (updates draft & UI; applied and saved when Save is clicked)
                 UIButton resetBtn = (UIButton)group.AddButton("Reset Defaults", () =>
                 {
-                    cfg.ResetToDefaults();
+                    draft.ResetToDefaults();
 
-                    if (!ReferenceEquals(enableCheckbox, null)) enableCheckbox.isChecked = cfg.EnableMod;
-                    if (!ReferenceEquals(namedDistrictCheckbox, null)) namedDistrictCheckbox.isChecked = cfg.NamedDistrictsOnly;
-                    if (!ReferenceEquals(airplaneToursCheckbox, null)) airplaneToursCheckbox.isChecked = cfg.AirplaneToursDistrictsOnly;
-                    if (!ReferenceEquals(debugCheckbox, null)) debugCheckbox.isChecked = cfg.DebugLogging;
-                    if (!ReferenceEquals(rangeSlider, null)) rangeSlider.value = cfg.MaxTourRangeKm;
-                    if (!ReferenceEquals(rangeLabel, null)) rangeLabel.text = string.Format("Max Tour Distance from Home Building: {0:0.0} km", cfg.MaxTourRangeKm);
+                    if (!ReferenceEquals(enableCheckbox, null)) enableCheckbox.isChecked = draft.EnableMod;
+                    if (!ReferenceEquals(namedDistrictCheckbox, null)) namedDistrictCheckbox.isChecked = draft.NamedDistrictsOnly;
+                    if (!ReferenceEquals(airplaneToursCheckbox, null)) airplaneToursCheckbox.isChecked = draft.AirplaneToursDistrictsOnly;
+                    if (!ReferenceEquals(debugCheckbox, null)) debugCheckbox.isChecked = draft.DebugLogging;
+                    if (!ReferenceEquals(rangeSlider, null)) rangeSlider.value = draft.MaxTourRangeKm;
+                    if (!ReferenceEquals(rangeLabel, null)) rangeLabel.text = string.Format("Max Tour Distance from Home Building: {0:0.0} km", draft.MaxTourRangeKm);
 
-                    Debug.Log("[Wander Wings] Settings reset to defaults in menu (click Save to write to disk).");
+                    if (WanderWingsSettings.Applied.DebugLogging)
+                    {
+                        Debug.Log("[WanderWings] Draft settings reset to defaults in menu (click Save to apply and write to disk).");
+                    }
                 });
                 if (!ReferenceEquals(resetBtn, null))
                 {
-                    resetBtn.tooltip = "Reset all options to their default values (click Save to write changes to disk).";
+                    resetBtn.tooltip = "Reset all options to their default values (click Save to apply and write changes to disk).";
                 }
 
                 group.AddSpace(8);
 
-                // Save Button (only time settings are saved to XML)
+                // Save Button (applies draft to runtime settings and writes WanderWingsSettings.xml)
                 UIButton saveBtn = (UIButton)group.AddButton("Save", () =>
                 {
-                    WanderWingsSettings.Save();
-                    if (!cfg.EnableMod)
+                    WanderWingsSettings.ApplyAndSave(draft);
+                    if (!WanderWingsSettings.Applied.EnableMod)
                     {
                         WanderWingsPatch.Cleanup();
                     }
                 });
                 if (!ReferenceEquals(saveBtn, null))
                 {
-                    saveBtn.tooltip = "Save current settings to WanderWingsSettings.xml.";
+                    saveBtn.tooltip = "Apply current settings and save to WanderWingsSettings.xml.";
                 }
             }
             catch (Exception ex)
             {
-                Debug.LogError($"[Wander Wings] Error in OnSettingsUI: {ex}");
+                if (WanderWingsSettings.Applied.DebugLogging)
+                {
+                    Debug.LogError($"[WanderWings] Error in OnSettingsUI: {ex}");
+                }
             }
         }
     }
@@ -295,7 +339,10 @@ namespace WanderWings
                 {
                     _harmony.Patch(balloonSimStep, postfix: new HarmonyMethod(balloonPostfix));
                     patchedCount++;
-                    Debug.Log("[Wander Wings] SUCCESS: Patched BalloonAI.SimulationStep!");
+                    if (WanderWingsSettings.Applied.DebugLogging)
+                    {
+                        Debug.Log("[WanderWings] SUCCESS: Patched BalloonAI.SimulationStep!");
+                    }
                 }
 
                 MethodInfo planeSimStep = FindSimulationStepMethod("PrivatePlaneAI");
@@ -303,7 +350,10 @@ namespace WanderWings
                 {
                     _harmony.Patch(planeSimStep, postfix: new HarmonyMethod(planePostfix));
                     patchedCount++;
-                    Debug.Log("[Wander Wings] SUCCESS: Patched PrivatePlaneAI.SimulationStep!");
+                    if (WanderWingsSettings.Applied.DebugLogging)
+                    {
+                        Debug.Log("[WanderWings] SUCCESS: Patched PrivatePlaneAI.SimulationStep!");
+                    }
                 }
 
                 if (!ReferenceEquals(releaseVehicleMethod, null) && !ReferenceEquals(releaseVehiclePostfix, null))
@@ -318,7 +368,10 @@ namespace WanderWings
             }
             catch (Exception ex)
             {
-                Debug.LogError($"[Wander Wings] Error in ApplyPatches: {ex}");
+                if (WanderWingsSettings.Applied.DebugLogging)
+                {
+                    Debug.LogError($"[WanderWings] Error in ApplyPatches: {ex}");
+                }
             }
         }
 
@@ -397,7 +450,7 @@ namespace WanderWings
         {
             try
             {
-                WanderWingsSettings settings = WanderWingsSettings.Instance;
+                WanderWingsSettings settings = WanderWingsSettings.Applied;
 
                 if (!settings.EnableMod)
                 {
@@ -463,7 +516,10 @@ namespace WanderWings
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"[Wander Wings] Error in Postfix for vehicle {vehicleID}: {ex.Message}");
+                if (WanderWingsSettings.Applied.DebugLogging)
+                {
+                    Debug.LogWarning($"[WanderWings] Error in Postfix for vehicle {vehicleID}: {ex.Message}");
+                }
             }
         }
 
@@ -513,7 +569,7 @@ namespace WanderWings
             string extra = isPlane ? $" | {policyInfo}" : "";
 
             Debug.Log(
-                $"[Wander Wings] {kind} #{vehicleID} -> ({target.x:F1}, {target.y:F1}, {target.z:F1}) [{distInfo}] | Area: {areaInfo}{extra} | Reason: {selectionReason}"
+                $"[WanderWings] {kind} #{vehicleID} -> ({target.x:F1}, {target.y:F1}, {target.z:F1}) [{distInfo}] | Area: {areaInfo}{extra} | Reason: {selectionReason}"
             );
         }
 
@@ -804,7 +860,10 @@ namespace WanderWings
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"[Wander Wings] Could not initialize DistrictManager park reflection: {ex.Message}");
+                if (WanderWingsSettings.Applied.DebugLogging)
+                {
+                    Debug.LogWarning($"[WanderWings] Could not initialize DistrictManager park reflection: {ex.Message}");
+                }
                 _parkReflectionAvailable = false;
             }
         }
@@ -855,7 +914,10 @@ namespace WanderWings
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"[Wander Wings] Could not initialize DistrictManager policy reflection: {ex.Message}");
+                if (WanderWingsSettings.Applied.DebugLogging)
+                {
+                    Debug.LogWarning($"[WanderWings] Could not initialize DistrictManager policy reflection: {ex.Message}");
+                }
                 _districtReflectionAvailable = false;
             }
         }
